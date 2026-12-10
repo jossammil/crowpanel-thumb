@@ -4,12 +4,15 @@
 #include <string.h>
 #include "Link.h"
 #include "PanelState.h"
+#include "Remote.h"
 
 namespace {
 constexpr uint8_t touchAddress = 0x15, encoderA = 45, encoderB = 42, encoderSwitch = 41;
 constexpr uint16_t playPause = 0xCD, rewind = 0xB4, fastForward = 0xB3;
 constexpr uint16_t nextTrack = 0xB5, previousTrack = 0xB6, louder = 0xE9, quieter = 0xEA;
-constexpr int quitMenu = 9;
+// Keyboard-page media keys, flagged for the keyboard report (Linux / Android Automotive mapping).
+constexpr uint16_t keyFlag = 0x8000, keyPlay = 0xE8, keyPrevious = 0xEA, keyNext = 0xEB, keyLouder = 0xED, keyQuieter = 0xEE;
+constexpr uint32_t sleepAfterMs = 180000;
 Preferences storage;
 int settings[SettingCount]{};
 Profile profile = Profile::Mac;
@@ -28,12 +31,23 @@ char notice[42]{};
 uint16_t pendingMedia[20]{};
 uint8_t mediaHead = 0, mediaCount = 0;
 bool mediaHeld = false;
+bool knobHeld = false, fineUsed = false;
+uint32_t lastActivity = 0;
 
 bool until(uint32_t deadline) { return deadline && static_cast<int32_t>(deadline - millis()) > 0; }
 int wrap(int value, int count) { return (value + count) % count; }
 uint8_t encoderState() { return (digitalRead(encoderA) << 1) | digitalRead(encoderB); }
 bool hondaEnabled() { return settings[CarPlay] || settings[CarPrevious] || settings[CarNext] || settings[CarLouder] || settings[CarQuieter]; }
 uint32_t nowEpoch() { return wallClock ? wallClock + (millis() - clockAt) / 1000 : 0; }
+// The Honda can be driven with consumer-page or keyboard-page media keys.
+uint16_t media(uint16_t consumer, uint16_t key) {
+    return profile == Profile::Honda && settings[HondaKeys] ? (keyFlag | key) : consumer;
+}
+void configureTouch() {
+    touch.configure(settings[North], settings[Pointer]);
+    touch.configureGestures(settings[RightClick], settings[FineGain], settings[RimScroll],
+                            settings[Scroll] * (settings[Reverse] ? -1 : 1));
+}
 void say(const char *text) {
     snprintf(notice, sizeof(notice), "%s", text);
     noticeUntil = millis() + 2300;
@@ -43,7 +57,7 @@ void clearInput() {
     if (hostLink != Link::None) {
         sendMouse(hostLink, {false, 0, 0, 0});
         if (mediaHeld && mediaCount) {
-            if (pendingMedia[mediaHead] & 0x8000) sendKey(hostLink, 0);
+            if (pendingMedia[mediaHead] & keyFlag) sendKey(hostLink, 0);
             else sendConsumer(hostLink, 0);
         }
     }
@@ -91,7 +105,8 @@ void storeSetting(SettingID id, int value) {
     settings[id] = value;
     storage.putInt(settingsList[id].id, value);
     if (id == North || id == Pointer || id == QuestKeys || id == Dark) clearInput();
-    if (id == North || id == Pointer) touch.configure(settings[North], settings[Pointer]);
+    if (id == North || id == Pointer || id == Scroll || id == Reverse || id == RimScroll || id == RightClick || id == FineGain)
+        configureTouch();
     if (id == Dark && !value && until(deferredAlertUntil)) {
         deferredAlertUntil = 0;
         alertUntil = millis() + 6500;
@@ -188,6 +203,12 @@ void readMessage(Link port, char *line) {
     } else if (!strcmp(verb, "ALERT")) {
         if (settings[Dark]) deferredAlertUntil = millis() + 900000;
         else alertUntil = millis() + 6500;
+    } else if (!strcmp(verb, "WIFI")) {
+        const char *ssid = strtok_r(nullptr, "\t", &save);
+        const char *password = strtok_r(nullptr, "\t", &save);
+        const bool saved = remoteSaveWifi(ssid, password ? password : "");
+        sendMessage(port, saved ? "WIFI\tok" : "WIFI\tinvalid");
+        say(saved ? "Wi-Fi saved" : "Wi-Fi not saved");
     } else if (!strcmp(verb, "AERO_OFF")) {
         workspace = false;
         say("AeroSpace unavailable; scrolling");
@@ -203,7 +224,7 @@ void queueMedia(uint16_t code) {
 void flushMedia(uint32_t now) {
     if (!mediaCount || now - mediaAt < 22) return;
     const uint16_t code = pendingMedia[mediaHead];
-    const bool sent = code & 0x8000 ? sendKey(hostLink, mediaHeld ? 0 : code & 0x7F)
+    const bool sent = code & keyFlag ? sendKey(hostLink, mediaHeld ? 0 : code & 0xFF)
                                     : sendConsumer(hostLink, mediaHeld ? 0 : code);
     if (!sent) return;
     if (mediaHeld) { --mediaCount; mediaHead = (mediaHead + 1) % std::size(pendingMedia); }
@@ -212,24 +233,37 @@ void flushMedia(uint32_t now) {
 }
 
 void openMenu() {
+    if (remoteBusy()) return;
+    if (page == Page::Network) remoteStop();
     clearInput();
     page = Page::Menu;
-    menuIndex = profile == Profile::Mac ? (settings[Dark] ? 1 : 0) : profile == Profile::Quest ? 5 : 6;
+    menuIndex = profile == Profile::Mac ? (settings[Dark] ? MenuDark : MenuMac)
+        : profile == Profile::Quest ? MenuQuest : profile == Profile::Phone ? MenuPhone : MenuHonda;
+}
+
+void openNetwork(RemoteMode mode) {
+    clearInput();
+    page = Page::Network;
+    remoteStart(mode);
 }
 
 void pressKnob() {
     if (page == Page::Menu) {
         switch (menuIndex) {
-            case 0: storeSetting(Dark, 0); choose(Profile::Mac); break;
-            case 1: storeSetting(Dark, 1); choose(Profile::Mac); break;
-            case 2: page = Page::Quotas; quotaIndex = 0; break;
-            case 3: page = Page::North; break;
-            case 4: page = Page::Settings; settingsIndex = 0; break;
-            case 5: choose(Profile::Quest); break;
-            case 6: if (hondaEnabled()) choose(Profile::Honda); else say("Honda controls need a parked test"); break;
-            case 7: choose(Profile::Honda, true); say("Parked test only"); break;
-            case 8: clearInput(); selectTarget(profile, true); say("Pair CrowPanel Thumb now"); break;
-            case quitMenu: page = Page::Home; clearInput(); break;
+            case MenuMac: storeSetting(Dark, 0); choose(Profile::Mac); break;
+            case MenuDark: storeSetting(Dark, 1); choose(Profile::Mac); break;
+            case MenuQuotas: page = Page::Quotas; quotaIndex = 0; break;
+            case MenuNorth: page = Page::North; break;
+            case MenuSettings: page = Page::Settings; settingsIndex = 0; break;
+            case MenuQuest: choose(Profile::Quest); break;
+            case MenuPhone: choose(Profile::Phone); break;
+            case MenuHonda: if (hondaEnabled()) choose(Profile::Honda); else say("Honda controls need a parked test"); break;
+            case MenuHondaTest: choose(Profile::Honda, true); say("Parked test only"); break;
+            case MenuPair: clearInput(); selectTarget(profile, true); say("Pair CrowPanel Thumb now"); break;
+            case MenuWifiSetup: openNetwork(RemoteMode::Portal); break;
+            case MenuWebSettings: openNetwork(RemoteMode::Web); break;
+            case MenuUpdate: openNetwork(RemoteMode::Update); break;
+            case MenuReturn: page = Page::Home; clearInput(); break;
         }
         return;
     }
@@ -240,6 +274,9 @@ void pressKnob() {
         storeSetting(static_cast<SettingID>(editing), editingValue); page = Page::Settings;
     } else if (page == Page::North || page == Page::Quotas) {
         page = Page::Menu;
+    } else if (page == Page::Network) {
+        if (remoteAwaitingConfirm()) remoteConfirm();
+        else if (!remoteBusy()) { remoteStop(); page = Page::Menu; }
     } else if (profile == Profile::Mac) {
         if (settings[Aerospace] == 2) { queueMedia(playPause); return; }
         if (settings[Aerospace] == 1 && workspaceAvailable) {
@@ -248,8 +285,8 @@ void pressKnob() {
         } else workspace = false;
     } else if (profile == Profile::Quest) {
         queueMedia(settings[QuestKeys] ? (0x8000 | 0x0E) : playPause);  // K
-    } else if (carTest || settings[CarPlay]) {
-        queueMedia(playPause);
+    } else if (profile == Profile::Phone || carTest || settings[CarPlay]) {
+        queueMedia(media(playPause, keyPlay));
     }
 }
 
@@ -262,6 +299,7 @@ void turnKnob(int shift, bool held, uint32_t interval) {
         return;
     }
     if (page == Page::North) return;
+    if (page == Page::Network) { remoteDecline(); return; }
     if (page == Page::Quotas) {
         for (int i = 0; i < maxQuotaRows; ++i) {
             quotaIndex = wrap(quotaIndex + shift, maxQuotaRows);
@@ -278,10 +316,10 @@ void turnKnob(int shift, bool held, uint32_t interval) {
     } else if (profile == Profile::Quest) {
         if (settings[QuestKeys]) queueMedia(0x8000 | (shift > 0 ? 0x0F : 0x0D));  // L/J
         else queueMedia(shift > 0 ? fastForward : rewind);
-    } else if (held && (carTest || settings[shift > 0 ? CarNext : CarPrevious])) {
-        queueMedia(shift > 0 ? nextTrack : previousTrack);
-    } else if (!held && (carTest || settings[shift > 0 ? CarLouder : CarQuieter])) {
-        queueMedia(shift > 0 ? louder : quieter);
+    } else if (held && (profile == Profile::Phone || carTest || settings[shift > 0 ? CarNext : CarPrevious])) {
+        queueMedia(shift > 0 ? media(nextTrack, keyNext) : media(previousTrack, keyPrevious));
+    } else if (!held && (profile == Profile::Phone || carTest || settings[shift > 0 ? CarLouder : CarQuieter])) {
+        queueMedia(shift > 0 ? media(louder, keyLouder) : media(quieter, keyQuieter));
     }
 }
 
@@ -300,7 +338,11 @@ void inspectTouch(uint32_t now) {
         if (heading >= 0) { storeSetting(North, heading); page = Page::Menu; say("North saved"); }
     }
     touchDown = point.down;
-    if (profile == Profile::Mac && page == Page::Home && hostLink != Link::None && !needNeutral) touch.update(point, now);
+    if (point.down) lastActivity = now;
+    if (profile == Profile::Mac && page == Page::Home && hostLink != Link::None && !needNeutral) {
+        touch.update(point, now, knobHeld);
+        if (knobHeld && touch.sliding()) fineUsed = true;  // knob was a precision modifier, not a press
+    }
 }
 
 void pollKnob(uint32_t now) {
@@ -308,15 +350,18 @@ void pollKnob(uint32_t now) {
     static bool raw = false, stable = false, consumed = false, offGlass = false;
     static uint32_t edge = 0, pressedAt = 0, lastTurn = 0;
     const bool down = digitalRead(encoderSwitch) == LOW;
+    knobHeld = stable && !waitForKnob;
+    if (down) lastActivity = now;
     if (down != raw) { edge = now; raw = down; }
     if (now - edge >= 12 && stable != raw) {
         stable = raw;
-        if (stable) { pressedAt = now; consumed = false; offGlass = !touchDown; }
-        else if (!waitForKnob && !consumed) pressKnob();
+        if (stable) { pressedAt = now; consumed = false; offGlass = !touchDown; fineUsed = false; }
+        else if (!waitForKnob && !consumed && !fineUsed) pressKnob();
     }
     if (!raw && !stable) waitForKnob = false;
     const int shift = encoder.update(encoderState());
     if (shift) {
+        lastActivity = now;
         if (raw || stable) consumed = true;
         turnKnob(shift, raw || stable, now - lastTurn);
         lastTurn = now;
@@ -336,10 +381,19 @@ void updateDisplay(uint32_t now) {
     s.brightness = page == Page::Edit && editing == Bright ? editingValue : settings[Bright];
     s.pairing = isPairing(); s.linked = hostLink != Link::None;
     s.lit = page != Page::Home || s.pairing || carTest
-        || (profile == Profile::Mac && !settings[Dark]) || profile == Profile::Quest;
+        || (profile == Profile::Mac && !settings[Dark]) || profile == Profile::Quest || profile == Profile::Phone;
     s.workspace = workspace; s.playing = musicPlaying && companion != Link::None;
     s.alert = !settings[Dark] && until(alertUntil);
     s.time = nowEpoch();
+    s.locked = touch.dragLocked();
+    s.hondaKeys = settings[HondaKeys];
+    s.testing = carTest;
+    s.sleepy = now - lastActivity > sleepAfterMs && !s.playing && !s.alert;
+    for (const auto &q : quotas) {
+        const bool current = !q.reset || !s.time || q.reset > s.time;
+        if (q.provider[0] && current && q.percent >= 0 && q.percent <= 20) s.lowQuota = true;
+    }
+    if (page == Page::Network) remoteStatus(s.net, s.progress);
     s.index = page == Page::Menu ? menuIndex : page == Page::Edit ? editing : settingsIndex;
     s.value = editingValue;
     if (page == Page::Quotas) {
@@ -348,6 +402,7 @@ void updateDisplay(uint32_t now) {
         if (!s.quota.provider[0]) snprintf(s.quota.provider, sizeof(s.quota.provider), "Mac companion");
     }
     if (until(noticeUntil)) snprintf(s.notice, sizeof(s.notice), "%s", notice);
+    else if (s.locked && page == Page::Home) snprintf(s.notice, sizeof(s.notice), "Drag locked: tap to release");
     else if (pairedTarget() && hostLink == Link::None && profile != Profile::Mac)
         snprintf(s.notice, sizeof(s.notice), "Paired; host has no HID reports");
     renderScreen(s);
@@ -360,13 +415,15 @@ void setup() {
         const auto &setting = settingsList[i];
         settings[i] = std::clamp<int>(storage.getInt(setting.id, setting.initial), setting.low, setting.high);
     }
-    profile = static_cast<Profile>(std::min<uint8_t>(storage.getUChar("profile", 0), 2));
+    profile = static_cast<Profile>(std::min<uint8_t>(storage.getUChar("profile", 0), profileCount - 1));
     if (profile == Profile::Honda && !hondaEnabled()) profile = Profile::Mac;
     pinMode(encoderA, INPUT_PULLUP); pinMode(encoderB, INPUT_PULLUP); pinMode(encoderSwitch, INPUT_PULLUP);
-    touch.configure(settings[North], settings[Pointer]);
+    configureTouch();
     prepareTouch();
     beginScreen();
     startLinks(storage, profile);
+    remoteBegin({[](int i) { return settings[i]; },
+                 [](int i, int value) { storeSetting(static_cast<SettingID>(i), value); }});
 }
 
 void loop() {
@@ -393,6 +450,7 @@ void loop() {
         } else if (hostLink == Link::Usb) touch.dropMovement();
     }
     flushMedia(now);
+    remoteLoop(now);
     updateDisplay(now);
     delay(1);
 }

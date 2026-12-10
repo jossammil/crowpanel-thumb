@@ -26,9 +26,9 @@ The tray is sized for the **Voltaic V25 USB-A Always On** pack, nominally 80 × 
 
 For wireless, plug the CrowPanel’s USB lead into one of the pack’s USB-A outputs and connect by Bluetooth. For wired use, move the same lead to a USB data port on the computer. Charge the pack with its own charger input. The pack’s Always On output should be switched off or disconnected when the dial is stored. Runtime needs a measurement with the actual unit.
 
-## Firmware 0.2.2
+## Firmware 0.3.0
 
-Start with [firmware and Mac companion setup](FIRMWARE.md). It covers backing up the CrowPanel, flashing the wired and Bluetooth trackpad, setting North, connecting the Mac companion to AeroSpace and quota sources, and qualifying the Quest and Honda media profiles. The previous `CrowPanelThumb-0.1.zip` remains available for rollback.
+Start with [firmware and Mac companion setup](FIRMWARE.md). It covers backing up the CrowPanel, flashing the wired and Bluetooth trackpad, trackpad gestures, setting North, Wi-Fi updates from an iPhone or iPad, connecting the Mac companion to AeroSpace and quota sources, and qualifying the Quest, phone and Honda media profiles. Earlier versions remain available as GitHub releases or local zips for rollback over USB.
 
 ## Mount verification
 

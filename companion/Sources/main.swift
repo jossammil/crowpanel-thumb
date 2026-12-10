@@ -2,7 +2,7 @@ import AppKit
 import Darwin
 import Foundation
 
-let version = "0.2.0"
+let version = "0.3.0"
 let store = LocalStore.standard
 
 // Hooks and Chrome run this same executable in short-lived, non-GUI modes.
@@ -78,7 +78,11 @@ let deviceSettings = [
     DeviceSetting("carprev", "Honda previous track", 0, 1, ["Off", "Verified on vehicle"]),
     DeviceSetting("carnext", "Honda next track", 0, 1, ["Off", "Verified on vehicle"]),
     DeviceSetting("carup", "Honda volume up", 0, 1, ["Off", "Verified on vehicle"]),
-    DeviceSetting("cardown", "Honda volume down", 0, 1, ["Off", "Verified on vehicle"])
+    DeviceSetting("cardown", "Honda volume down", 0, 1, ["Off", "Verified on vehicle"]),
+    DeviceSetting("rimscroll", "Rim slide scroll", 0, 1, ["Off", "On"]),
+    DeviceSetting("rightclick", "Hold for right click (ms, 0 = off)", 0, 1500),
+    DeviceSetting("finegain", "Fine pointer speed (%)", 10, 100),
+    DeviceSetting("hondakeys", "Honda key style", 0, 1, ["Consumer media keys", "Keyboard media keys"])
 ]
 
 func printable(_ text: String, limit: Int) -> String {
@@ -302,6 +306,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if quotaPollActive { menu.addItem(add("Refresh Codex now", #selector(refreshCodex))) }
         menu.addItem(.separator())
         menu.addItem(add("Register YouTube Music with Chrome…", #selector(registerChrome)))
+        menu.addItem(add("Set Wi-Fi for updates…", ready ? #selector(setWifi) : nil))
         menu.addItem(add("Quit", #selector(quit)))
     }
 
@@ -331,6 +336,27 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
     @objc private func quit() { NSApp.terminate(nil) }
+
+    // The dial joins this network only while checking for updates or serving Web settings.
+    @objc private func setWifi() {
+        guard ready else { return }
+        let prompt = alert("Wi-Fi for updates", "The panel joins this network only while you check for updates or open Web settings. Names and passwords must be plain ASCII; use Wi-Fi setup on the panel for anything else.")
+        let stack = NSStackView(frame: NSRect(x: 0, y: 0, width: 285, height: 56))
+        stack.orientation = .vertical
+        let ssid = NSTextField(frame: NSRect(x: 0, y: 0, width: 285, height: 24))
+        ssid.placeholderString = "Network name"
+        let password = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 285, height: 24))
+        password.placeholderString = "Password"
+        stack.addArrangedSubview(ssid); stack.addArrangedSubview(password)
+        prompt.accessoryView = stack; prompt.addButton(withTitle: "Save"); prompt.addButton(withTitle: "Cancel")
+        guard prompt.runModal() == .alertFirstButtonReturn, ready else { return }
+        let name = ssid.stringValue, secret = password.stringValue
+        let plain = { (text: String) in text.unicodeScalars.allSatisfy { (32...126).contains($0.value) } }
+        guard (1...32).contains(name.count), secret.count <= 63, plain(name), plain(secret) else {
+            alert("Wi-Fi not sent", "Use a 1–32 character ASCII name and a password up to 63 ASCII characters, or run Wi-Fi setup on the panel.").runModal(); return
+        }
+        transmit("WIFI", name, secret)
+    }
 
     private func alert(_ title: String, _ message: String) -> NSAlert {
         let sheet = NSAlert(); sheet.messageText = title; sheet.informativeText = message

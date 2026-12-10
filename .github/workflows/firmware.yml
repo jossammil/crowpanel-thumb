@@ -1,0 +1,74 @@
+name: Firmware release
+
+# Push a tag such as v0.3.1 (matching firmwareVersion in PanelState.h) to build,
+# sign and publish a release. The dial's "Check for update" installs the latest one.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      ESP32_CORE: "3.3.12"
+      ESP32_INDEX: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Match the tag to the firmware version
+        run: |
+          version=$(sed -n 's/^constexpr char firmwareVersion\[\] = "\([0-9.]*\)";$/\1/p' firmware/CrowPanelThumb/PanelState.h)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match firmwareVersion $version"; exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Host tests
+        run: |
+          for test in pointer manifest; do
+            g++ -std=c++17 -Wall -Wextra -I firmware/CrowPanelThumb "firmware/tests/$test.cpp" -o "$RUNNER_TEMP/$test"
+            "$RUNNER_TEMP/$test"
+          done
+
+      - uses: arduino/setup-arduino-cli@v2
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.arduino15
+            ~/.cache/arduino
+          key: esp32-${{ env.ESP32_CORE }}
+
+      - name: Install the ESP32 core
+        run: |
+          arduino-cli core update-index --additional-urls "$ESP32_INDEX"
+          arduino-cli core install "esp32:esp32@$ESP32_CORE" --additional-urls "$ESP32_INDEX"
+
+      - name: Build
+        run: sh firmware/build.sh "$RUNNER_TEMP/dist"
+
+      - name: Sign the update manifest
+        env:
+          OTA_SIGNING_KEY: ${{ secrets.OTA_SIGNING_KEY }}
+        run: |
+          if [ -z "$OTA_SIGNING_KEY" ]; then echo "::error::OTA_SIGNING_KEY secret is missing"; exit 1; fi
+          key="$RUNNER_TEMP/ota-key.pem"
+          umask 077
+          printf '%s\n' "$OTA_SIGNING_KEY" > "$key"
+          sh firmware/tools/sign-manifest.sh "$VERSION" "$RUNNER_TEMP/dist/CrowPanelThumb-$VERSION.bin" "$key" "$RUNNER_TEMP/dist/manifest.txt"
+          rm -f "$key"
+          cat "$RUNNER_TEMP/dist/manifest.txt"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "$RUNNER_TEMP/dist/CrowPanelThumb-$VERSION.bin" \
+            "$RUNNER_TEMP/dist/CrowPanelThumb-$VERSION.zip" \
+            "$RUNNER_TEMP/dist/manifest.txt" \
+            --title "CrowPanel Thumb $VERSION" \
+            --notes "Install from the dial: Menu → Check for update. For a first install or recovery over USB, use the zip and FIRMWARE.md."

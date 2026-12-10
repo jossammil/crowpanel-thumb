@@ -2,37 +2,115 @@
 #include <LovyanGFX.hpp>
 #include <cmath>
 
-// Replace this renderer with an owned sprite-sheet renderer using the same pose interface.
-// Orbit is an original desk robot with bendable limbs and a two-light visor.
-inline void drawMascot(lgfx::LGFXBase &canvas, int x, int y, unsigned frame, bool dance, bool alert) {
-    const auto mint = canvas.color565(100, 235, 207);
-    const auto gold = canvas.color565(255, 190, 74);
-    const auto navy = canvas.color565(15, 32, 48);
-    const auto white = canvas.color565(226, 250, 245);
-    const float phase = frame * .32f;
-    y += dance ? static_cast<int>(7 * std::sin(phase * 2)) : 0;
-    const int swing = dance ? static_cast<int>(25 * std::sin(phase)) : 6;
-    canvas.fillEllipse(x, y + 82, 67, 8, navy);
+// Stilts: an original cartoon harvestman ("daddy longlegs") who lives on the dial.
+// Round amber body, eyes on a little turret, eight long teal legs with high knees.
+enum class Mood : uint8_t { Idle, Dance, Alert, Sleep, Worried };
+
+inline void drawMascot(lgfx::LGFXBase &canvas, int x, int y, unsigned frame, Mood mood, float k = 1) {
+    const auto amber = canvas.color565(255, 176, 59);
+    const auto rust = canvas.color565(214, 112, 38);
+    const auto teal = canvas.color565(72, 208, 192);
+    const auto knee = canvas.color565(160, 240, 228);
+    const auto ink = canvas.color565(15, 32, 48);
+    const auto white = canvas.color565(240, 250, 248);
+    const auto shadow = canvas.color565(8, 22, 34);
+    const float t = frame * .3f;
+    const bool dance = mood == Mood::Dance, alert = mood == Mood::Alert, sleep = mood == Mood::Sleep;
+    auto px = [&](float dx) { return x + static_cast<int>(dx * k); };
+    auto py = [&](float dy) { return y + static_cast<int>(dy * k); };
+
+    float bob = 0, sway = 0;
+    if (dance) { bob = -std::fabs(std::sin(t)) * 10; sway = std::sin(t * .5f) * 6; }
+    else if (sleep) bob = 26;
+    else sway = std::sin(t * .15f) * 2;
+    const float floor = 80;
+    canvas.fillEllipse(px(0), py(floor + 2), static_cast<int>(100 * k), static_cast<int>(7 * k), shadow);
+
+    // Legs first, so the body sits on top of the hips.
     for (int side : {-1, 1}) {
-        int elbowX = x + side * 49, elbowY = y + 10;
-        int handX = x + side * 73, handY = y + (alert ? -28 : 17 + side * swing);
-        canvas.drawWideLine(x + side * 23, y + 11, elbowX, elbowY, 7, mint);
-        canvas.drawWideLine(elbowX, elbowY, handX, handY, 7, mint);
-        canvas.fillCircle(handX, handY, 6, gold);
-        int knee = x + side * (24 + swing / 4);
-        canvas.drawWideLine(x + side * 13, y + 29, knee, y + 54, 7, mint);
-        canvas.drawWideLine(knee, y + 54, x + side * 35, y + 77, 7, mint);
-        canvas.fillEllipse(x + side * 39, y + 77, 12, 5, gold);
+        for (int i = 0; i < 4; ++i) {
+            const float hipX = side * (12 + i * 3) + sway, hipY = bob + (i - 1.5f) * 5;
+            float kneeX = side * (30 + i * 17) + sway * .5f, kneeY = bob - 44 + i * 7;
+            float footX = side * (40 + i * 22), footY = floor;
+            if (dance) {
+                const float lift = std::max(0.f, std::sin(t * 2 + i * 1.6f + (side > 0 ? 3.1f : 0))) * 16;
+                footY -= lift;
+                kneeY -= lift * .6f;
+            } else if (sleep) {
+                kneeX = side * (34 + i * 20);
+                kneeY = bob - 8 + i * 4;
+                footX = side * (46 + i * 22);
+            } else if (alert && i == 0) {
+                kneeX = side * 34;
+                kneeY = bob - 58;
+                footX = side * (52 + std::sin(t * 3 + (side > 0 ? 1.5f : 0)) * 10);
+                footY = bob - 92;
+            }
+            const float width = 2.6f * k;
+            canvas.drawWideLine(px(hipX), py(hipY), px(kneeX), py(kneeY), width, teal);
+            canvas.drawWideLine(px(kneeX), py(kneeY), px(footX), py(footY), width, teal);
+            canvas.fillCircle(px(kneeX), py(kneeY), static_cast<int>(3.5f * k), knee);
+            canvas.fillCircle(px(footX), py(footY), static_cast<int>(3 * k), knee);
+        }
     }
-    canvas.fillRoundRect(x - 29, y + 1, 58, 39, 16, mint);
-    canvas.fillCircle(x, y - 20, 37, mint);
-    canvas.fillRoundRect(x - 28, y - 31, 56, 27, 10, navy);
-    canvas.fillRoundRect(x - 16, y - 24, 8, frame % 47 == 0 && !alert ? 2 : 11, 3, white);
-    canvas.fillRoundRect(x + 8, y - 24, 8, frame % 47 == 0 && !alert ? 2 : 11, 3, white);
-    canvas.drawWideLine(x + 11, y - 53, x + 23, y - 68, 4, mint);
-    canvas.fillCircle(x + 23, y - 68, 6, gold);
+
+    // Body with a darker saddle stripe.
+    canvas.fillEllipse(px(sway), py(bob + 2), static_cast<int>(30 * k), static_cast<int>(23 * k), amber);
+    canvas.fillEllipse(px(sway), py(bob + 12), static_cast<int>(18 * k), static_cast<int>(7 * k), rust);
+
+    // Eye turret.
+    const float ex = sway, ey = bob - 20;
+    canvas.fillEllipse(px(ex), py(ey + 4), static_cast<int>(17 * k), static_cast<int>(11 * k), amber);
+    const bool blink = !alert && frame % 53 < 2;
+    for (int side : {-1, 1}) {
+        const int cx = px(ex + side * 8), cy = py(ey);
+        if (sleep || blink) {
+            canvas.drawWideLine(px(ex + side * 8 - 5), cy, px(ex + side * 8 + 5), cy, 1.6f * k, ink);
+            continue;
+        }
+        canvas.fillCircle(cx, cy, static_cast<int>(7 * k), white);
+        float lookX = 0, lookY = 0;
+        if (mood == Mood::Worried) lookY = 2.5f;
+        else if (alert) lookY = -2.5f;
+        else if (dance) lookX = std::sin(t) * 2;
+        else lookX = std::sin(t * .07f) * 2;
+        canvas.fillCircle(cx + static_cast<int>(lookX * k), cy + static_cast<int>(lookY * k), static_cast<int>(3.5f * k), ink);
+        if (mood == Mood::Worried) {
+            // Brows tilted up toward the middle.
+            canvas.drawWideLine(px(ex + side * 13), py(ey - 9), px(ex + side * 4), py(ey - 12), 1.4f * k, ink);
+        }
+    }
+
+    // Mouth.
+    if (dance) canvas.fillCircle(px(ex), py(ey + 14), static_cast<int>(4 * k), ink);
+    else if (mood == Mood::Worried) canvas.drawWideLine(px(ex - 5), py(ey + 15), px(ex + 5), py(ey + 13), 1.2f * k, ink);
+    else if (!sleep) {
+        canvas.drawWideLine(px(ex - 5), py(ey + 12), px(ex), py(ey + 15), 1.2f * k, ink);
+        canvas.drawWideLine(px(ex), py(ey + 15), px(ex + 5), py(ey + 12), 1.2f * k, ink);
+    }
+
+    // Extras.
     if (alert) {
-        canvas.fillRoundRect(x + 65, y - 65, 6, 16, 3, gold);
-        canvas.fillCircle(x + 68, y - 44, 3, gold);
+        canvas.fillRoundRect(px(78), py(-74), static_cast<int>(7 * k), static_cast<int>(20 * k), static_cast<int>(3 * k), amber);
+        canvas.fillCircle(px(81), py(-46), static_cast<int>(4 * k), amber);
+    } else if (sleep) {
+        const int drift = static_cast<int>(frame % 30) / 3;
+        canvas.setTextDatum(lgfx::textdatum_t::middle_center);
+        canvas.setTextColor(knee);
+        canvas.setTextSize(std::max(1, static_cast<int>(2 * k)));
+        canvas.drawString("z", px(34), py(bob - 30 - drift));
+        canvas.setTextSize(std::max(1, static_cast<int>(3 * k)));
+        canvas.drawString("Z", px(52), py(bob - 52 - drift));
+    } else if (mood == Mood::Worried) {
+        canvas.fillCircle(px(ex + 22), py(ey - 2), static_cast<int>(3 * k), knee);
+        canvas.fillTriangle(px(ex + 19), py(ey - 3), px(ex + 25), py(ey - 3), px(ex + 22), py(ey - 10), knee);
+    } else if (dance) {
+        // A couple of bouncing music notes.
+        for (int n = 0; n < 2; ++n) {
+            const float nx = (n ? 70 : -76) + std::sin(t + n) * 4, ny = -64 - std::fabs(std::sin(t * .8f + n * 1.7f)) * 12;
+            canvas.fillEllipse(px(nx), py(ny), static_cast<int>(5 * k), static_cast<int>(4 * k), amber);
+            canvas.drawWideLine(px(nx + 4), py(ny), px(nx + 4), py(ny - 16), 1.3f * k, amber);
+            canvas.drawWideLine(px(nx + 4), py(ny - 16), px(nx + 10), py(ny - 12), 1.3f * k, amber);
+        }
     }
 }

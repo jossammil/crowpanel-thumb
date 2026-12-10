@@ -17,7 +17,7 @@ constexpr uint16_t noConnection = UINT16_MAX;
 constexpr size_t lineCapacity = 192;
 constexpr size_t sliceSize = 20;  // fits the default ATT MTU
 constexpr char deviceName[] = "CrowPanel Thumb";
-constexpr const char *bondKeys[] = {"macPeer", "questPeer", "hondaPeer"};
+constexpr const char *bondKeys[] = {"macPeer", "questPeer", "hondaPeer", "phonePeer"};
 uint8_t reportMap[] = {
     // Relative mouse, three buttons, X/Y and wheel.
     0x05,1,0x09,2,0xA1,1,0x85,1,0x09,1,0xA1,0,
@@ -27,10 +27,12 @@ uint8_t reportMap[] = {
     // Consumer control, single usage.
     0x05,0x0c,0x09,1,0xA1,1,0x85,2,0x15,0,0x26,0xff,3,
     0x19,0,0x2a,0xff,3,0x75,16,0x95,1,0x81,0,0xC0,
-    // Boot-format keyboard report carried over the report characteristic.
+    // Boot-format keyboard report carried over the report characteristic. The key
+    // array covers 0x00-0xFF so the media keys at 0xE8-0xEE (mapped by Linux and
+    // Android Automotive) can be sent for head units that only accept keyboards.
     0x05,1,0x09,6,0xA1,1,0x85,3,0x05,7,0x19,0xe0,0x29,0xe7,
     0x15,0,0x25,1,0x75,1,0x95,8,0x81,2,0x75,8,0x95,1,0x81,3,
-    0x19,0,0x29,0x65,0x15,0,0x25,0x65,0x75,8,0x95,6,0x81,0,0xC0,
+    0x19,0,0x29,0xff,0x15,0,0x26,0xff,0,0x75,8,0x95,6,0x81,0,0xC0,
 };
 
 USBCDC serialLink;
@@ -53,6 +55,7 @@ uint32_t pairUntil = 0, connectionSince = 0;
 Profile selected = Profile::Mac;
 Preferences *prefs = nullptr;
 bool startAdvertise = false;
+BLEUUID hidUuid;
 
 class ServerCallbacks : public BLEServerCallbacks {
     void onConnect(BLEServer *, ble_gap_conn_desc *connection) override {
@@ -172,17 +175,22 @@ void startBluetooth() {
     tx->setCallbacks(&characteristicCallbacks);
     service->start();
     hid.startServices();
+    hidUuid = hid.hidService()->getUUID();
+    startAdvertise = true;
+}
+
+// Car and phone hosts see a keyboard; the Mac and Quest see a mouse.
+void describeAdvertising(Profile profile) {
     auto *advertising = BLEDevice::getAdvertising();
     BLEAdvertisementData primary, response;
     primary.setFlags(0x06);
-    primary.setAppearance(HID_MOUSE);
-    primary.setCompleteServices(hid.hidService()->getUUID());
+    primary.setAppearance(profile == Profile::Honda || profile == Profile::Phone ? HID_KEYBOARD : HID_MOUSE);
+    primary.setCompleteServices(hidUuid);
     primary.setCompleteServices(BLEUUID(companionService));
     response.setName(deviceName);
     advertising->setAdvertisementData(primary);
     advertising->setScanResponseData(response);
     advertising->setScanResponse(true);
-    startAdvertise = true;
 }
 
 void pumpBluetooth() {
@@ -229,6 +237,7 @@ void pumpBluetooth() {
     }
     if (startAdvertise && connecting == noConnection) {
         auto *advertising = BLEDevice::getAdvertising();
+        describeAdvertising(selected);
         const auto key = bondKeys[static_cast<int>(selected)];
         ble_addr_t peer{};
         const bool saved = prefs->getBytesLength(key) == sizeof(peer)
@@ -293,13 +302,14 @@ void pumpLinks(LineHandler handler) {
 
 Link pointerLink(Profile profile) {
     if (profile == Profile::Mac && USB) return Link::Usb;
-    return btOutput(profile == Profile::Mac ? 0 : 1) || (profile == Profile::Quest && btOutput(2)) ? Link::Bluetooth : Link::None;
+    if (profile == Profile::Mac) return btOutput(0) ? Link::Bluetooth : Link::None;
+    return btOutput(1) || btOutput(2) ? Link::Bluetooth : Link::None;
 }
 bool isPairing() { return pairUntil != 0; }
 bool pairedTarget() { return allowedHandle != noConnection; }
 
 bool sendMouse(Link link, MouseFrame frame) {
-    const uint8_t button = frame.held ? 1 : 0;
+    const uint8_t button = frame.buttons & 7;
     if (link == Link::Usb && endpoint.ready()) {
         const hid_mouse_report_t report{button, frame.x, frame.y, frame.wheel, 0};
         return mouse.sendReport(report);

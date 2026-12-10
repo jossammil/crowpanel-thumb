@@ -6,8 +6,10 @@ constexpr char companionService[] = "e48dfcc0-e420-4bb3-8b80-193076040000";
 constexpr char companionWrite[] = "e48dfcc0-e420-4bb3-8b80-193076040001";
 constexpr char companionNotify[] = "e48dfcc0-e420-4bb3-8b80-193076040002";
 constexpr char wireVersion[] = "THUMB2";
+constexpr char firmwareVersion[] = "0.3.0";
 
-enum class Profile : uint8_t { Mac, Quest, Honda };
+enum class Profile : uint8_t { Mac, Quest, Honda, Phone };
+constexpr int profileCount = 4;
 struct Setting { const char *id; const char *label; int low; int high; int step; int initial; };
 inline constexpr Setting settingsList[] = {
     {"north", "North angle", 0, 359, 1, 270},
@@ -23,13 +25,21 @@ inline constexpr Setting settingsList[] = {
     {"carnext", "Honda next track", 0, 1, 1, 0},
     {"carup", "Honda volume up", 0, 1, 1, 0},
     {"cardown", "Honda volume down", 0, 1, 1, 0},
+    {"rimscroll", "Rim slide scroll", 0, 1, 1, 1},
+    {"rightclick", "Hold for right click", 0, 1500, 100, 600},
+    {"finegain", "Fine pointer speed", 10, 100, 10, 30},
+    {"hondakeys", "Honda key style", 0, 1, 1, 0},
 };
-enum SettingID { North, Pointer, Scroll, Reverse, Bright, Dark, Aerospace, QuestKeys, CarPlay, CarPrevious, CarNext, CarLouder, CarQuieter, SettingCount };
-enum class Page : uint8_t { Home, Menu, Settings, Edit, North, Quotas };
-inline constexpr const char *profiles[] = {"Mac", "Quest", "Honda"};
+enum SettingID { North, Pointer, Scroll, Reverse, Bright, Dark, Aerospace, QuestKeys, CarPlay, CarPrevious, CarNext, CarLouder, CarQuieter,
+                 RimScroll, RightClick, FineGain, HondaKeys, SettingCount };
+enum class Page : uint8_t { Home, Menu, Settings, Edit, North, Quotas, Network };
+inline constexpr const char *profiles[] = {"Mac", "Quest", "Honda", "Phone"};
+enum MenuItem { MenuMac, MenuDark, MenuQuotas, MenuNorth, MenuSettings, MenuQuest, MenuPhone, MenuHonda,
+                MenuHondaTest, MenuPair, MenuWifiSetup, MenuWebSettings, MenuUpdate, MenuReturn };
 inline constexpr const char *menuLabels[] = {
-    "Mac trackpad", "Dark trackpad", "Usage quotas", "Set North", "Settings", "Quest media", "Honda media",
-    "Test Honda parked", "Pair active profile", "Return",
+    "Mac trackpad", "Dark trackpad", "Usage quotas", "Set North", "Settings", "Quest media", "Phone media",
+    "Honda media", "Test Honda parked", "Pair active profile", "Wi-Fi setup", "Web settings",
+    "Check for update", "Return",
 };
 constexpr int menuCount = sizeof(menuLabels) / sizeof(menuLabels[0]);
 constexpr int maxQuotaRows = 48;
@@ -51,6 +61,10 @@ struct ScreenState {
     bool alert = false;
     bool pairing = false;
     bool testing = false;
+    bool locked = false;
+    bool lowQuota = false;
+    bool sleepy = false;
+    bool hondaKeys = false;
     int index = 0;
     int value = 0;
     int north = 270;
@@ -58,6 +72,8 @@ struct ScreenState {
     uint32_t time = 0;
     char notice[42]{};
     QuotaRow quota{};
+    char net[4][40]{};
+    int progress = -1;
 };
 void beginScreen();
 void renderScreen(const ScreenState &state);

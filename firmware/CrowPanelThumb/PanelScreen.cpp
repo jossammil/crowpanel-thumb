@@ -67,10 +67,13 @@ void paint(lgfx::LGFXBase &canvas, const ScreenState &s, uint32_t frame) {
         const auto &setting = settingsList[s.index];
         label(canvas, setting.label, 180, 92, 2, accent);
         char value[24];
+        const bool words = s.index == Aerospace || s.index == HondaKeys || (s.index == RightClick && !s.value);
         if (s.index == Aerospace) snprintf(value, sizeof(value), "%s", s.value == 1 ? "Workspaces" : s.value == 2 ? "Play/Pause" : "Off");
+        else if (s.index == HondaKeys) snprintf(value, sizeof(value), "%s", s.value ? "Keyboard" : "Media keys");
+        else if (s.index == RightClick) snprintf(value, sizeof(value), s.value ? "%d ms" : "Off", s.value);
         else if (setting.high == 1) snprintf(value, sizeof(value), "%s", s.value ? "On" : "Off");
-        else snprintf(value, sizeof(value), "%d%s", s.value, s.index == Pointer ? "%" : "");
-        label(canvas, value, 180, 171, s.index == Aerospace ? 3 : 5, cream);
+        else snprintf(value, sizeof(value), "%d%s", s.value, s.index == Pointer || s.index == FineGain ? "%" : "");
+        label(canvas, value, 180, 171, words || s.index == RightClick ? 3 : 5, cream);
         label(canvas, "Turn to adjust  |  Press to save", 180, 254, 1, muted);
     } else if (s.page == Page::North) {
         label(canvas, "SET NORTH", 180, 82, 2, accent);
@@ -98,15 +101,29 @@ void paint(lgfx::LGFXBase &canvas, const ScreenState &s, uint32_t frame) {
             label(canvas, line, 180, 251, 1, muted);
         }
         label(canvas, "Turn for more  |  Press to return", 180, 286, 1, muted);
+    } else if (s.page == Page::Network) {
+        label(canvas, "WI-FI", 180, 70, 2, accent);
+        for (int i = 0; i < 4; ++i) {
+            if (s.net[i][0]) label(canvas, s.net[i], 180, 124 + i * 34, i == 0 || i == 2 ? 2 : 1, i == 0 ? cream : i == 2 ? cream : muted);
+        }
+        if (s.progress >= 0) {
+            canvas.drawRoundRect(70, 262, 220, 14, 7, muted);
+            canvas.fillRoundRect(72, 264, 216 * s.progress / 100, 10, 5, accent);
+        }
     } else if (s.profile == Profile::Mac) {
         label(canvas, s.workspace ? "AEROSPACE" : "TRACKPAD", 180, 67, 2, accent);
-        drawMascot(canvas, 180, 174, frame, s.playing && !s.alert, s.alert);
+        const Mood mood = s.alert ? Mood::Alert : s.playing ? Mood::Dance : s.lowQuota ? Mood::Worried
+            : s.sleepy ? Mood::Sleep : Mood::Idle;
+        drawMascot(canvas, 180, 178, frame, mood);
         label(canvas, s.alert ? "Usage limit approaching" : s.linked ? "Mac connected" : "Connect USB or pair Mac", 180, 286, 1, cream);
     } else {
-        label(canvas, s.profile == Profile::Quest ? "QUEST MEDIA" : "HONDA MEDIA", 180, 89, 2, accent);
-        label(canvas, s.linked ? "Connected" : "Waiting to pair", 180, 168, 2, cream);
-        label(canvas, "Press for play / pause", 180, 218, 1, muted);
-        label(canvas, s.profile == Profile::Quest ? "Turn to seek" : "Turn for volume, hold and turn to skip", 180, 244, 1, muted);
+        const char *title = s.profile == Profile::Quest ? "QUEST MEDIA" : s.profile == Profile::Phone ? "PHONE MEDIA" : "HONDA MEDIA";
+        label(canvas, title, 180, 70, 2, accent);
+        drawMascot(canvas, 180, 128, frame, s.playing ? Mood::Dance : s.linked ? Mood::Idle : Mood::Sleep, .5f);
+        label(canvas, s.linked ? "Connected" : "Waiting to pair", 180, 192, 2, cream);
+        label(canvas, "Press for play / pause", 180, 228, 1, muted);
+        label(canvas, s.profile == Profile::Quest ? "Turn to seek" : "Turn for volume, hold and turn to skip", 180, 250, 1, muted);
+        if (s.profile == Profile::Honda) label(canvas, s.hondaKeys ? "Keyboard media keys" : "Consumer media keys", 180, 272, 1, muted);
     }
     if (s.notice[0]) label(canvas, s.notice, 180, 313, 1, warning);
     else if (s.pairing) label(canvas, "Pair CrowPanel Thumb now", 180, 314, 1, warning);
@@ -136,7 +153,7 @@ void drawTask(void *) {
             }
             continue;
         }
-        const bool animate = s.page == Page::Home && s.profile == Profile::Mac;
+        const bool animate = s.page == Page::Home || (s.page == Page::Network && s.progress >= 0);
         if (!updated && !animate && !sleeping) continue;
         if (sleeping) {
             display.wakeup();
