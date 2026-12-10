@@ -8,6 +8,7 @@
 #include <Update.h>
 #include <WebServer.h>
 #include <WiFi.h>
+#include <esp_heap_caps.h>
 #include <esp_ota_ops.h>
 #include <mbedtls/pk.h>
 #include <mbedtls/sha256.h>
@@ -262,13 +263,72 @@ bool signatureValid(const char *text, const Manifest &manifest) {
     return result == 0;
 }
 
-// A short reason for the screen: the HTTP status, or what failed before one arrived.
-void failureDetail(int status, char out[40]) {
-    if (status == -100) snprintf(out, 40, "Unexpected file size");
-    else if (status > 0) snprintf(out, 40, "GitHub answered %d", status);
-    else if (status == HTTPC_ERROR_CONNECTION_REFUSED) snprintf(out, 40, "Could not reach GitHub");
-    else if (status == HTTPC_ERROR_READ_TIMEOUT) snprintf(out, 40, "GitHub timed out");
-    else snprintf(out, 40, "Network error %d", status);
+String hostOf(const String &url) {
+    const int start = url.indexOf("://") + 3, end = url.indexOf('/', start);
+    return url.substring(start, end < 0 ? url.length() : end);
+}
+
+// The HTTP client goes first: its destructor stops the TLS client it points at.
+void release(HTTPClient *&http, NetworkClientSecure *&tls) {
+    if (http) http->end();
+    delete http;
+    http = nullptr;
+    delete tls;
+    tls = nullptr;
+}
+
+// Opens url and follows redirects one hop at a time. Each hop gets a fresh TLS client
+// and one retry: GitHub sends release files to a second host, and a client reused
+// across hosts either asks the wrong server or fails to reconnect. On failure, detail
+// names the host and what went wrong, and ram the largest free internal RAM block,
+// which every TLS handshake needs about 40 KB of.
+int fetch(String url, HTTPClient *&http, NetworkClientSecure *&tls, char detail[40], char ram[40]) {
+    int status = HTTPC_ERROR_CONNECTION_REFUSED;
+    for (int hop = 0; hop < 5 && !stopRequested; ++hop) {
+        String host = hostOf(url);
+        const String label = host.startsWith("release-assets") ? String("release-assets") : host;
+        for (int attempt = 0; attempt < 2 && !stopRequested; ++attempt) {
+            release(http, tls);
+            if (attempt) delay(1500);
+            snprintf(ram, 40, "Free RAM block %uk",
+                     static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024));
+            IPAddress address;
+            if (!Network.hostByName(host.c_str(), address)) {
+                snprintf(detail, 40, "%s: DNS failed", label.c_str());
+                status = HTTPC_ERROR_CONNECTION_REFUSED;
+                continue;
+            }
+            tls = new NetworkClientSecure;
+            tls->setInsecure();
+            tls->setHandshakeTimeout(30);
+            http = new HTTPClient;
+            http->setReuse(false);
+            http->setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+            http->setConnectTimeout(15000);
+            http->setTimeout(15000);
+            http->setUserAgent("CrowPanelThumb");
+            status = http->begin(*tls, url) ? http->GET() : HTTPC_ERROR_CONNECTION_REFUSED;
+            if (status > 0) break;
+            char reason[48]{};
+            const int tlsError = tls->lastError(reason, sizeof(reason));
+            if (tlsError) snprintf(detail, 40, "%s: TLS -0x%04X", label.c_str(), static_cast<unsigned>(-tlsError));
+            else snprintf(detail, 40, "%s: error %d", label.c_str(), status);
+        }
+        if (status <= 0) return status;
+        if (status < 300 || status >= 400) {
+            if (status != HTTP_CODE_OK) snprintf(detail, 40, "%s answered %d", label.c_str(), status);
+            return status;
+        }
+        String next = http->getLocation();
+        if (next.startsWith("/")) next = "https://" + host + next;
+        if (!next.startsWith("https://")) {
+            snprintf(detail, 40, "%s: bad redirect", label.c_str());
+            return HTTPC_ERROR_CONNECTION_REFUSED;
+        }
+        url = next;
+    }
+    snprintf(detail, 40, "Too many redirects");
+    return HTTPC_ERROR_CONNECTION_REFUSED;
 }
 
 void finish() {
@@ -299,28 +359,21 @@ void updateTask(void *) {
         finish();
     }
     show("Checking GitHub", "for a new release");
-    NetworkClientSecure client;
-    client.setInsecure();
-    HTTPClient http;
-    // GitHub redirects release files to another host. With reuse on, HTTPClient keeps
-    // the github.com socket and asks it for the other host's path, which returns 404.
-    http.setReuse(false);
-    http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-    http.setTimeout(15000);
-    http.setUserAgent("CrowPanelThumb");
+    HTTPClient *http = nullptr;  // heap objects: the task ends with vTaskDelete, not a return
+    NetworkClientSecure *tls = nullptr;
+    char detail[40]{}, ram[40]{};
     String url = String(releases) + "/latest/download/manifest.txt";
     Manifest manifest;
     String text;
-    int status = http.begin(client, url) ? http.GET() : HTTPC_ERROR_CONNECTION_REFUSED;
-    if (status != HTTP_CODE_OK || http.getSize() > 2048) {
-        http.end();
-        char detail[40];
-        failureDetail(status, detail);
-        show("No release found", detail, "Check again later");
+    int status = fetch(url, http, tls, detail, ram);
+    if (status != HTTP_CODE_OK || http->getSize() > 2048) {
+        if (status == HTTP_CODE_OK) snprintf(detail, sizeof(detail), "Manifest too large");
+        release(http, tls);
+        show("No release found", detail, "Try again", ram);
         finish();
     }
-    text = http.getString();
-    http.end();
+    text = http->getString();
+    release(http, tls);
     if (!parseManifest(text.c_str(), text.length(), manifest) || !signatureValid(text.c_str(), manifest)) {
         show("Release rejected", "Signature or format", "did not verify");
         finish();
@@ -346,17 +399,16 @@ void updateTask(void *) {
     show("Downloading", manifest.version, "Keep the dial powered");
     setProgress(0);
     url = String(releases) + "/download/v" + manifest.version + "/" + manifest.file;
-    status = http.begin(client, url) ? http.GET() : HTTPC_ERROR_CONNECTION_REFUSED;
-    if (status != HTTP_CODE_OK || http.getSize() != static_cast<int>(manifest.size)) {
-        http.end();
+    status = fetch(url, http, tls, detail, ram);
+    if (status != HTTP_CODE_OK || http->getSize() != static_cast<int>(manifest.size)) {
+        if (status == HTTP_CODE_OK) snprintf(detail, sizeof(detail), "Unexpected file size");
+        release(http, tls);
         setProgress(-1);
-        char detail[40];
-        failureDetail(status == HTTP_CODE_OK ? -100 : status, detail);
-        show("Download failed", detail, "Nothing was changed");
+        show("Download failed", detail, "Nothing changed", ram);
         finish();
     }
     if (!Update.begin(manifest.size, U_FLASH)) {
-        http.end();
+        release(http, tls);
         setProgress(-1);
         show("Not enough room", "Nothing was changed");
         finish();
@@ -364,14 +416,14 @@ void updateTask(void *) {
     mbedtls_sha256_context hash;
     mbedtls_sha256_init(&hash);
     mbedtls_sha256_starts(&hash, 0);
-    auto *stream = http.getStreamPtr();
+    auto *stream = http->getStreamPtr();
     static uint8_t chunk[4096];
     uint32_t received = 0, lastData = millis();
     bool failed = false;
     while (received < manifest.size && !failed) {
         const size_t ready = stream->available();
         if (!ready) {
-            if (!http.connected() || millis() - lastData > 15000) failed = true;
+            if (!http->connected() || millis() - lastData > 15000) failed = true;
             delay(5);
             continue;
         }
@@ -384,7 +436,7 @@ void updateTask(void *) {
         received += got;
         setProgress(received * 100ULL / manifest.size);
     }
-    http.end();
+    release(http, tls);
     uint8_t digest[32];
     mbedtls_sha256_finish(&hash, digest);
     mbedtls_sha256_free(&hash);
