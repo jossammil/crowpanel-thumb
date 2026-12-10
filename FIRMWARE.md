@@ -1,11 +1,11 @@
-# CrowPanel Thumb 0.3.1
+# CrowPanel Thumb 0.3.2
 
 This firmware targets the **Elecrow 1.46-inch CrowPanel V1.1 (DHR55146D)** from this project. The Mac companion supports macOS 13 or later. The included app bundle is built for Apple silicon. The companion source can also be built natively on an Intel Mac.
 
 ## Back up and flash
 
 1. Use the stock four-wire **USB data** cable and connect directly to the Mac. Hold the board’s physical **BOOT** button, pulse **RESET**, then release **BOOT** to enter the ESP32-S3 ROM loader. Find the `/dev/cu.usbmodem…` device that appears for this board. Keep the original 16 MB flash backup somewhere safe.
-2. Quit the Mac companion so it releases the serial port. Unzip `CrowPanelThumb-0.3.1.zip` from the GitHub release (or build it with `firmware/build.sh`), then run the commands below with Espressif `esptool` 5.x. If the port changes after backup, re-enter the ROM loader and use the new port name. Check that the backup is exactly 16,777,216 bytes before writing anything.
+2. Quit the Mac companion so it releases the serial port. Unzip `CrowPanelThumb-0.3.2.zip` from the GitHub release (or build it with `firmware/build.sh`), then run the commands below with Espressif `esptool` 5.x. If the port changes after backup, re-enter the ROM loader and use the new port name. Check that the backup is exactly 16,777,216 bytes before writing anything.
 
 ```sh
 crowpanel_port=/dev/cu.usbmodemYOUR_PORT
@@ -121,6 +121,8 @@ If you move the app, register it again. To uninstall the Chrome connection, remo
 The local gesture, quota parser, and Chrome messaging tests passed. The local Codex app-server returned two live quota windows. A full factory backup matched the V1.1 board’s flash digest. Version 0.2.1 fixes a reboot loop during Bluetooth initialization and a timing issue that could drop the companion connection. On the V1.1 board, USB pointer, tap, and knob scroll worked after the startup fix. The full 0.2.1 build enumerated as a USB mouse and passed 35 companion heartbeat and settings round trips. The Mac helper’s USB transport automatically found the board and read all 13 settings. A temporary North angle and brightness setting both survived a physical reset. USB reconnected and both original settings were restored and read back. Quest and native Honda media remain unqualified.
 
 Version 0.2.2 leaves the LCD awake at startup, waits for the requested screen mode before drawing, and allows 120 ms for LCD sleep and wake transitions. The board verified the installed image. The Trackpad screen returned after flashing and after a normal reset, and macOS reconnected to both the USB mouse and the companion serial interface.
+
+Version 0.3.2 fixes **Check for update**, which reported "No release found" on 0.3.0 and 0.3.1: GitHub serves release files from a second host, and the HTTP client reused its github.com connection for it. Dials on those versions need one USB install of 0.3.2. Update failures now show the HTTP status or network error.
 
 Version 0.3.1 opens the mode picker on a plain knob hold even with a thumb on the glass (the knob-held fine pointer suppresses hold gestures), remembers two Wi-Fi networks, shows which key styles a car accepts during the Honda test, and stops an unaccepted key style from blocking later media keys.
 

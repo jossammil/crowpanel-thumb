@@ -262,6 +262,15 @@ bool signatureValid(const char *text, const Manifest &manifest) {
     return result == 0;
 }
 
+// A short reason for the screen: the HTTP status, or what failed before one arrived.
+void failureDetail(int status, char out[40]) {
+    if (status == -100) snprintf(out, 40, "Unexpected file size");
+    else if (status > 0) snprintf(out, 40, "GitHub answered %d", status);
+    else if (status == HTTPC_ERROR_CONNECTION_REFUSED) snprintf(out, 40, "Could not reach GitHub");
+    else if (status == HTTPC_ERROR_READ_TIMEOUT) snprintf(out, 40, "GitHub timed out");
+    else snprintf(out, 40, "Network error %d", status);
+}
+
 void finish() {
     radioOff();
     askConfirm = writing = false;
@@ -293,15 +302,21 @@ void updateTask(void *) {
     NetworkClientSecure client;
     client.setInsecure();
     HTTPClient http;
+    // GitHub redirects release files to another host. With reuse on, HTTPClient keeps
+    // the github.com socket and asks it for the other host's path, which returns 404.
+    http.setReuse(false);
     http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
     http.setTimeout(15000);
     http.setUserAgent("CrowPanelThumb");
     String url = String(releases) + "/latest/download/manifest.txt";
     Manifest manifest;
     String text;
-    if (!http.begin(client, url) || http.GET() != HTTP_CODE_OK || http.getSize() > 2048) {
+    int status = http.begin(client, url) ? http.GET() : HTTPC_ERROR_CONNECTION_REFUSED;
+    if (status != HTTP_CODE_OK || http.getSize() > 2048) {
         http.end();
-        show("No release found", "Check again later");
+        char detail[40];
+        failureDetail(status, detail);
+        show("No release found", detail, "Check again later");
         finish();
     }
     text = http.getString();
@@ -331,10 +346,13 @@ void updateTask(void *) {
     show("Downloading", manifest.version, "Keep the dial powered");
     setProgress(0);
     url = String(releases) + "/download/v" + manifest.version + "/" + manifest.file;
-    if (!http.begin(client, url) || http.GET() != HTTP_CODE_OK || http.getSize() != static_cast<int>(manifest.size)) {
+    status = http.begin(client, url) ? http.GET() : HTTPC_ERROR_CONNECTION_REFUSED;
+    if (status != HTTP_CODE_OK || http.getSize() != static_cast<int>(manifest.size)) {
         http.end();
         setProgress(-1);
-        show("Download failed", "Nothing was changed");
+        char detail[40];
+        failureDetail(status == HTTP_CODE_OK ? -100 : status, detail);
+        show("Download failed", detail, "Nothing was changed");
         finish();
     }
     if (!Update.begin(manifest.size, U_FLASH)) {
