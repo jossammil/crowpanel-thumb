@@ -306,6 +306,11 @@ Link pointerLink(Profile profile) {
     return btOutput(1) || btOutput(2) ? Link::Bluetooth : Link::None;
 }
 bool isPairing() { return pairUntil != 0; }
+bool canSendMedia(Link link, bool keyboardStyle) {
+    if (link == Link::Usb) return endpoint.ready();
+    return link == Link::Bluetooth && btOutput(keyboardStyle ? 2 : 1);
+}
+uint8_t hostChannels() { return allowedHandle != noConnection ? (subscriptions.load() & 7) : 0; }
 bool pairedTarget() { return allowedHandle != noConnection; }
 
 bool sendMouse(Link link, MouseFrame frame) {

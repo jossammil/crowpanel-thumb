@@ -6,7 +6,7 @@ constexpr char companionService[] = "e48dfcc0-e420-4bb3-8b80-193076040000";
 constexpr char companionWrite[] = "e48dfcc0-e420-4bb3-8b80-193076040001";
 constexpr char companionNotify[] = "e48dfcc0-e420-4bb3-8b80-193076040002";
 constexpr char wireVersion[] = "THUMB2";
-constexpr char firmwareVersion[] = "0.3.0";
+constexpr char firmwareVersion[] = "0.3.1";
 
 enum class Profile : uint8_t { Mac, Quest, Honda, Phone };
 constexpr int profileCount = 4;
@@ -65,6 +65,7 @@ struct ScreenState {
     bool lowQuota = false;
     bool sleepy = false;
     bool hondaKeys = false;
+    uint8_t channels = 0;  // Bluetooth reports the host listens to: bit 1 media, bit 2 keyboard
     int index = 0;
     int value = 0;
     int north = 270;

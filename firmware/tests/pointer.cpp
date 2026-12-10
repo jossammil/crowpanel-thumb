@@ -69,6 +69,17 @@ int main() {
     g.update({}, 7510); g.tick(7600); assert(!g.pending());
     g.configureGestures(600, 30, true, 1);
 
+    // With the knob held (fine mode), a still thumb never right-clicks or latches,
+    // even if the knob is pressed after the touch began or released before the lift.
+    TouchTracker f;
+    f.configure(0, 100); f.configureGestures(600, 30, true, 1);
+    f.update(at(100, 100), 100); f.update(at(100, 100), 200, true);
+    f.update(at(101, 100), 800); assert(!f.pending());
+    f.update({}, 810); f.tick(1100); assert(!f.pending());
+    click(f, 1200); f.update(at(100, 100), 1350, true); f.update(at(100, 100), 1800, true);
+    assert(!f.dragLocked()); f.update({}, 1850); f.tick(2200);
+    assert(!f.dragLocked() && !f.pending());
+
     // Tap, then touch and hold: drag lock survives lifting; the next tap releases it.
     click(g, 8000); g.update(at(100, 100), 8150); g.update(at(100, 100), 8560);
     assert(g.dragLocked()); expectButton(g, true);

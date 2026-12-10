@@ -224,6 +224,11 @@ void queueMedia(uint16_t code) {
 void flushMedia(uint32_t now) {
     if (!mediaCount || now - mediaAt < 22) return;
     const uint16_t code = pendingMedia[mediaHead];
+    // A host that ignores this report style would otherwise hold up every key behind it.
+    if (!mediaHeld && !canSendMedia(hostLink, code & keyFlag)) {
+        --mediaCount; mediaHead = (mediaHead + 1) % std::size(pendingMedia);
+        return;
+    }
     const bool sent = code & keyFlag ? sendKey(hostLink, mediaHeld ? 0 : code & 0xFF)
                                     : sendConsumer(hostLink, mediaHeld ? 0 : code);
     if (!sent) return;
@@ -257,7 +262,7 @@ void pressKnob() {
             case MenuSettings: page = Page::Settings; settingsIndex = 0; break;
             case MenuQuest: choose(Profile::Quest); break;
             case MenuPhone: choose(Profile::Phone); break;
-            case MenuHonda: if (hondaEnabled()) choose(Profile::Honda); else say("Honda controls need a parked test"); break;
+            case MenuHonda: if (hondaEnabled()) choose(Profile::Honda); else say("Mark working Honda keys in Settings"); break;
             case MenuHondaTest: choose(Profile::Honda, true); say("Parked test only"); break;
             case MenuPair: clearInput(); selectTarget(profile, true); say("Pair CrowPanel Thumb now"); break;
             case MenuWifiSetup: openNetwork(RemoteMode::Portal); break;
@@ -347,7 +352,7 @@ void inspectTouch(uint32_t now) {
 
 void pollKnob(uint32_t now) {
     static RotaryScroll encoder(encoderState());
-    static bool raw = false, stable = false, consumed = false, offGlass = false;
+    static bool raw = false, stable = false, consumed = false;
     static uint32_t edge = 0, pressedAt = 0, lastTurn = 0;
     const bool down = digitalRead(encoderSwitch) == LOW;
     knobHeld = stable && !waitForKnob;
@@ -355,7 +360,7 @@ void pollKnob(uint32_t now) {
     if (down != raw) { edge = now; raw = down; }
     if (now - edge >= 12 && stable != raw) {
         stable = raw;
-        if (stable) { pressedAt = now; consumed = false; offGlass = !touchDown; fineUsed = false; }
+        if (stable) { pressedAt = now; consumed = false; fineUsed = false; }
         else if (!waitForKnob && !consumed && !fineUsed) pressKnob();
     }
     if (!raw && !stable) waitForKnob = false;
@@ -366,7 +371,9 @@ void pollKnob(uint32_t now) {
         turnKnob(shift, raw || stable, now - lastTurn);
         lastTurn = now;
     }
-    if (stable && !waitForKnob && !consumed && offGlass && !touchDown && now - pressedAt >= 680) {
+    // Holding the knob opens the menu, thumb on the glass or not, unless it was
+    // turned or used as the fine-pointer modifier.
+    if (stable && !waitForKnob && !consumed && !fineUsed && now - pressedAt >= 680) {
         consumed = true;
         openMenu();
     }
@@ -388,6 +395,7 @@ void updateDisplay(uint32_t now) {
     s.locked = touch.dragLocked();
     s.hondaKeys = settings[HondaKeys];
     s.testing = carTest;
+    s.channels = hostChannels();
     s.sleepy = now - lastActivity > sleepAfterMs && !s.playing && !s.alert;
     for (const auto &q : quotas) {
         const bool current = !q.reset || !s.time || q.reset > s.time;

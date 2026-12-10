@@ -117,13 +117,21 @@ void paint(lgfx::LGFXBase &canvas, const ScreenState &s, uint32_t frame) {
         drawMascot(canvas, 180, 178, frame, mood);
         label(canvas, s.alert ? "Usage limit approaching" : s.linked ? "Mac connected" : "Connect USB or pair Mac", 180, 286, 1, cream);
     } else {
-        const char *title = s.profile == Profile::Quest ? "QUEST MEDIA" : s.profile == Profile::Phone ? "PHONE MEDIA" : "HONDA MEDIA";
+        const char *title = s.profile == Profile::Quest ? "QUEST MEDIA" : s.profile == Profile::Phone ? "PHONE MEDIA"
+            : s.testing ? "HONDA TEST" : "HONDA MEDIA";
         label(canvas, title, 180, 70, 2, accent);
         drawMascot(canvas, 180, 128, frame, s.playing ? Mood::Dance : s.linked ? Mood::Idle : Mood::Sleep, .5f);
         label(canvas, s.linked ? "Connected" : "Waiting to pair", 180, 192, 2, cream);
         label(canvas, "Press for play / pause", 180, 228, 1, muted);
         label(canvas, s.profile == Profile::Quest ? "Turn to seek" : "Turn for volume, hold and turn to skip", 180, 250, 1, muted);
-        if (s.profile == Profile::Honda) label(canvas, s.hondaKeys ? "Keyboard media keys" : "Consumer media keys", 180, 272, 1, muted);
+        if (s.profile == Profile::Honda) {
+            label(canvas, s.hondaKeys ? "Sending keyboard media keys" : "Sending consumer media keys", 180, 272, 1, muted);
+            if (s.testing && s.linked) {
+                const bool media = s.channels & 2, keys = s.channels & 4;
+                label(canvas, media && keys ? "Car accepts both styles" : media ? "Car accepts consumer keys only"
+                    : "Car accepts keyboard keys only", 180, 292, 1, cream);
+            }
+        }
     }
     if (s.notice[0]) label(canvas, s.notice, 180, 313, 1, warning);
     else if (s.pairing) label(canvas, "Pair CrowPanel Thumb now", 180, 314, 1, warning);

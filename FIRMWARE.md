@@ -1,11 +1,11 @@
-# CrowPanel Thumb 0.3.0
+# CrowPanel Thumb 0.3.1
 
 This firmware targets the **Elecrow 1.46-inch CrowPanel V1.1 (DHR55146D)** from this project. The Mac companion supports macOS 13 or later. The included app bundle is built for Apple silicon. The companion source can also be built natively on an Intel Mac.
 
 ## Back up and flash
 
 1. Use the stock four-wire **USB data** cable and connect directly to the Mac. Hold the board’s physical **BOOT** button, pulse **RESET**, then release **BOOT** to enter the ESP32-S3 ROM loader. Find the `/dev/cu.usbmodem…` device that appears for this board. Keep the original 16 MB flash backup somewhere safe.
-2. Quit the Mac companion so it releases the serial port. Unzip `CrowPanelThumb-0.3.0.zip` from the GitHub release (or build it with `firmware/build.sh`), then run the commands below with Espressif `esptool` 5.x. If the port changes after backup, re-enter the ROM loader and use the new port name. Check that the backup is exactly 16,777,216 bytes before writing anything.
+2. Quit the Mac companion so it releases the serial port. Unzip `CrowPanelThumb-0.3.1.zip` from the GitHub release (or build it with `firmware/build.sh`), then run the commands below with Espressif `esptool` 5.x. If the port changes after backup, re-enter the ROM loader and use the new port name. Check that the backup is exactly 16,777,216 bytes before writing anything.
 
 ```sh
 crowpanel_port=/dev/cu.usbmodemYOUR_PORT
@@ -16,7 +16,7 @@ shasum -a 256 -c SHA256SUMS.txt
 esptool --chip esp32s3 --port "$crowpanel_port" --no-stub --after watchdog-reset write-flash --no-compress @flash_args
 ```
 
-The ROM loader (`--no-stub`) completed the full 16 MB backup on the V1.1 test board. The faster esptool stub stopped partway through the read. If the panel remains in the loader after flashing, release BOOT and tap RESET or unplug and reconnect the USB cable. If you paired an earlier firmware over Bluetooth, forget **CrowPanel Thumb** on that host (Mac, Quest, phone or car) and pair again: 0.3.0 widens the keyboard report so it can carry media keys. You only need USB for this first 0.3.0 install. Later versions install over Wi-Fi (see below). For factory recovery, use the physical BOOT and RESET buttons and restore your own full backup at offset zero.
+The ROM loader (`--no-stub`) completed the full 16 MB backup on the V1.1 test board. The faster esptool stub stopped partway through the read. If the panel remains in the loader after flashing, release BOOT and tap RESET or unplug and reconnect the USB cable. If you paired an earlier firmware over Bluetooth, forget **CrowPanel Thumb** on that host (Mac, Quest, phone or car) and pair again: 0.3.0 widens the keyboard report so it can carry media keys. You only need USB for the first install of 0.3.0 or later. Later versions install over Wi-Fi (see below). For factory recovery, use the physical BOOT and RESET buttons and restore your own full backup at offset zero.
 
 ```sh
 esptool --chip esp32s3 --port "$crowpanel_port" --no-stub --after no-reset write-flash --no-compress 0x0 crowpanel-v11-factory.bin
@@ -32,12 +32,12 @@ esptool --chip esp32s3 --port "$crowpanel_port" --no-stub --after watchdog-reset
 | Two stationary taps | Double-click |
 | Tap, then touch again and start sliding | Drag while the second touch stays down |
 | Tap, then touch again and hold still for 0.4 s | **Drag lock**: the button stays down after you lift, so you can reposition and keep dragging. Tap once to release. It also releases after 10 s without a touch |
-| Hold one finger still for 0.6 s | **Right click** (set the delay or turn it off with *Hold for right click*) |
+| Hold one finger still for 0.6 s | **Right click** (set the delay or turn it off with *Hold for right click*). Not while the knob is held |
 | Slide around the outer ring of the screen | **Fast scroll**. Clockwise scrolls down; follows *Scroll speed* and *Reverse scroll*. Slides that head inward still move the pointer |
 | Hold the knob down while sliding | **Fine pointer** at *Fine pointer speed* (30% by default). The knob press is ignored when you release it |
 | Turn the knob | Scroll. Faster rotation increases the step size |
 | Short knob press | Switch between scroll and AeroSpace if the companion can reach it. The Mac knob press can also be set to play/pause or off |
-| Hold the knob with your thumb off the screen | Open the mode picker, including from a dark screen |
+| Hold the knob for 0.7 s without turning it or sliding | Open the mode picker, including from a dark screen. Your thumb can rest on the glass |
 
 Use the knob to navigate menus and press to accept. **Set North** takes a tap near the physical rim in your desired up direction. Pointer orientation follows that angle, and menu orientation snaps to the nearest quarter turn. **Settings** includes brightness, pointer gain, scroll direction and speed, rim scrolling, right-click delay, fine pointer speed, Quest command style, Honda key style and individual Honda actions. The same settings can be changed from the Mac menu-bar helper or from Safari on an iPhone or iPad (see **Web settings**). The panel preserves them across power cycles.
 
@@ -49,7 +49,9 @@ Use the knob to navigate menus and press to accept. **Set North** takes a tap ne
 
 Wi-Fi stays off except while one of these menu pages is open, and Bluetooth keeps working during them.
 
-1. **Wi-Fi setup.** The dial shows a network name such as `CrowPanel-1A2B` and an eight-digit password. Join it from an iPhone or iPad, open `http://192.168.4.1` in Safari, enter your home Wi-Fi, and save. The same page lists every setting. Press the knob to close. The Mac helper's **Set Wi-Fi for updates…** does the same for plain-ASCII network names.
+1. **Wi-Fi setup.** The dial shows a network name such as `CrowPanel-1A2B` and an eight-digit password. Join it from an iPhone or iPad, open `http://192.168.4.1` in Safari, and enter up to two networks, for example home Wi-Fi and your phone's Personal Hotspot. Save. The same page lists every setting. Press the knob to close. The Mac helper's **Set Wi-Fi for updates…** adds or updates a network with a plain-ASCII name; when both slots are full, it replaces network 2.
+
+   When it needs the internet, the dial scans and joins whichever saved network it can see, strongest first. An iPhone hotspot may stop advertising while nothing is connected, so keep the iPhone on **Settings › Personal Hotspot** while the dial connects.
 2. **Check for update.** The dial joins your Wi-Fi and reads the latest release of [jossammil/crowpanel-thumb](https://github.com/jossammil/crowpanel-thumb/releases). If a newer version is signed with the project key, it asks before installing: press to install, turn to skip. The image is downloaded into the spare app slot, checked against the signed SHA-256, and only then activated. A new version stays on probation for its first 30 seconds. If it resets before then, the bootloader returns to the previous version.
 3. **Web settings.** The dial joins your Wi-Fi and shows an address and an eight-digit code. Open the address in Safari and enter the code to change controls. Five wrong codes close the page until you reopen it on the dial.
 
@@ -109,7 +111,7 @@ If you move the app, register it again. To uninstall the Chrome connection, remo
 
 **Phone media (iPhone, CarPlay).** Select **Phone media**, open **Pair active profile**, and pair **CrowPanel Thumb** in the iPhone's Bluetooth settings. Press for play/pause, turn for volume, and hold the knob while turning to skip tracks. These are standard media keys, so they control whatever the phone is playing, including audio routed to the car through CarPlay. While the dial is connected, iOS treats it as a hardware keyboard and may hide the on-screen keyboard; tap the keyboard icon at the bottom right of the screen to bring it back, or switch the dial to another profile.
 
-**2026 Honda Passport / Google built-in.** With the vehicle parked, select **Test Honda parked** on the panel and try pairing through Honda’s standard Bluetooth menu. In your native music app, test knob press for play/pause, rotation for volume, and press-and-turn for tracks. If nothing responds, set **Honda key style** to *Keyboard* in **Settings** and repeat. That style sends the keyboard-page media keys that Android-based head units map from Bluetooth keyboards. The test screen shows which style is active. Mark each working action individually in **Settings** when the test is over. Normal **Honda media** opens only when an action has been marked and runs with the screen dark. If the Honda cannot pair or accepts no action in either style, leave the settings off and use **Phone media** with CarPlay instead. A phone hotspot can provide internet access. [Honda connectivity specs](https://www.hondainfocenter.com/2026/Passport/Feature-Guide/Interior-Features/Passport-Audio-and-Connectivity-Specs/)
+**2026 Honda Passport / Google built-in.** With the vehicle parked, select **Test Honda parked** on the panel. The screen reads **HONDA TEST** and a 60-second pairing window opens. Pair through Honda’s standard Bluetooth menu. Once connected, the test screen shows which key styles the car accepts (consumer, keyboard or both) and which style the dial is sending. In a music app running on the car itself (not CarPlay), test knob press for play/pause, rotation for volume, and press-and-turn for tracks. If nothing responds, or the car accepts only keyboard keys, set **Honda key style** to *Keyboard* in **Settings** and repeat; the car stays paired. That style sends the keyboard-page media keys that Android-based head units map from Bluetooth keyboards. Keys in a style the car does not accept are dropped rather than queued. Mark each working action individually in **Settings** when the test is over. Normal **Honda media** opens only when an action has been marked and runs with the screen dark. If the Honda cannot pair or accepts no action in either style, leave the settings off and use **Phone media** with CarPlay instead. A phone hotspot can provide internet access. [Honda connectivity specs](https://www.hondainfocenter.com/2026/Passport/Feature-Guide/Interior-Features/Passport-Audio-and-Connectivity-Specs/)
 
 ## Build and verify
 
@@ -119,5 +121,7 @@ If you move the app, register it again. To uninstall the Chrome connection, remo
 The local gesture, quota parser, and Chrome messaging tests passed. The local Codex app-server returned two live quota windows. A full factory backup matched the V1.1 board’s flash digest. Version 0.2.1 fixes a reboot loop during Bluetooth initialization and a timing issue that could drop the companion connection. On the V1.1 board, USB pointer, tap, and knob scroll worked after the startup fix. The full 0.2.1 build enumerated as a USB mouse and passed 35 companion heartbeat and settings round trips. The Mac helper’s USB transport automatically found the board and read all 13 settings. A temporary North angle and brightness setting both survived a physical reset. USB reconnected and both original settings were restored and read back. Quest and native Honda media remain unqualified.
 
 Version 0.2.2 leaves the LCD awake at startup, waits for the requested screen mode before drawing, and allows 120 ms for LCD sleep and wake transitions. The board verified the installed image. The Trackpad screen returned after flashing and after a normal reset, and macOS reconnected to both the USB mouse and the companion serial interface.
+
+Version 0.3.1 opens the mode picker on a plain knob hold even with a thumb on the glass (the knob-held fine pointer suppresses hold gestures), remembers two Wi-Fi networks, shows which key styles a car accepts during the Honda test, and stops an unaccepted key style from blocking later media keys.
 
 Version 0.3.0 adds drag lock, long-press right click, rim scrolling, the knob-held fine pointer, a Phone media profile, a keyboard-key style for the Honda, Wi-Fi setup with Web settings, signed Wi-Fi updates with automatic rollback, and the Stilts mascot. Host gesture, manifest, quota and Chrome tests pass. Hardware checks for 0.3.0 are listed in the release notes as they are completed.

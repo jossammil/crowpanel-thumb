@@ -86,9 +86,12 @@ public:
             begin = now;
             second = tapWaiting;
             tapWaiting = false;
+            fineTouch = fine;
             return;
         }
+        fineTouch |= fine;  // the knob is a modifier: no hold gestures for this touch
         if (!moved && std::abs(point.x - start.x) <= stillSlop && std::abs(point.y - start.y) <= stillSlop) {
+            if (fineTouch) return;
             if (second && !locked && now - begin >= lockMs) {
                 locked = true;  // tap, then touch and hold: drag stays latched after lifting
                 second = false;
@@ -180,7 +183,7 @@ private:
     TouchPoint start{}, previous{};
     uint32_t begin = 0, lastSample = 0, tappedAt = 0, lastTouch = 0;
     bool tracking = false, moved = false, second = false, dragging = false, rimming = false, locked = false;
-    bool dragRelease = false, tapWaiting = false, waitForLift = false;
+    bool dragRelease = false, tapWaiting = false, waitForLift = false, fineTouch = false;
     uint8_t sent = 0;
     float x = 0, y = 0, rimLast = 0, rimTravel = 0;
     int wheel = 0, transitions = 0, rightPulses = 0;

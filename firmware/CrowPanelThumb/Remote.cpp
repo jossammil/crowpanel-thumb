@@ -1,6 +1,7 @@
 #include "Remote.h"
 
 #include <Arduino.h>
+#include <algorithm>
 #include <HTTPClient.h>
 #include <NetworkClientSecure.h>
 #include <Preferences.h>
@@ -20,7 +21,7 @@ extern "C" bool verifyRollbackLater() { return true; }
 
 namespace {
 constexpr char releases[] = "https://github.com/jossammil/crowpanel-thumb/releases";
-constexpr uint32_t probationMs = 30000, connectMs = 20000, confirmMs = 120000;
+constexpr uint32_t probationMs = 30000, confirmMs = 120000;
 
 Preferences wifiStore;
 WebServer *server = nullptr;
@@ -49,21 +50,79 @@ void setProgress(int value) {
     xSemaphoreGive(guard);
 }
 
-bool storedNetwork(String &ssid, String &password) {
-    ssid = wifiStore.getString("ssid", "");
-    password = wifiStore.getString("pass", "");
+// Two saved networks, for example home Wi-Fi and a phone hotspot. Slot 0 keeps the
+// keys used by 0.3.0 so an existing network carries over.
+constexpr int networkSlots = 2;
+constexpr const char *ssidKeys[networkSlots] = {"ssid", "ssid2"};
+constexpr const char *passKeys[networkSlots] = {"pass", "pass2"};
+
+String readKey(const char *key) { return wifiStore.isKey(key) ? wifiStore.getString(key, "") : String(); }
+
+bool storedNetwork(int slot, String &ssid, String &password) {
+    ssid = readKey(ssidKeys[slot]);
+    password = readKey(passKeys[slot]);
     return ssid.length() > 0;
 }
 
-bool joinNetwork(uint32_t timeoutMs) {
+bool anyNetwork() {
     String ssid, password;
-    if (!storedNetwork(ssid, password)) return false;
+    for (int i = 0; i < networkSlots; ++i) if (storedNetwork(i, ssid, password)) return true;
+    return false;
+}
+
+bool validNetwork(const char *ssid, const char *password) {
+    return ssid && *ssid && strlen(ssid) <= 32 && password && strlen(password) <= 63;
+}
+
+bool storeNetwork(int slot, const char *ssid, const char *password) {
+    if (!ssid || !*ssid) {
+        wifiStore.remove(ssidKeys[slot]);
+        wifiStore.remove(passKeys[slot]);
+        return true;
+    }
+    if (!validNetwork(ssid, password) || !wifiStore.putString(ssidKeys[slot], ssid)) return false;
+    if (!*password) return wifiStore.remove(passKeys[slot]) || !wifiStore.isKey(passKeys[slot]);
+    return wifiStore.putString(passKeys[slot], password) > 0;
+}
+
+enum class Join : uint8_t { Joined, NoneSaved, Failed };
+
+// Scan first and try the saved networks that are on the air, strongest first. A
+// network missing from the scan still gets a short try: an iPhone hotspot often
+// stops advertising until its settings screen is open.
+Join joinNetwork() {
+    String ssid[networkSlots], password[networkSlots];
+    bool saved[networkSlots];
+    for (int i = 0; i < networkSlots; ++i) saved[i] = storedNetwork(i, ssid[i], password[i]);
+    if (!saved[0] && !saved[1]) return Join::NoneSaved;
     WiFi.mode(WIFI_STA);
     WiFi.setSleep(true);  // shares the radio with Bluetooth
-    WiFi.begin(ssid.c_str(), password.c_str());
-    const uint32_t start = millis();
-    while (WiFi.status() != WL_CONNECTED && millis() - start < timeoutMs && !stopRequested) delay(100);
-    return WiFi.status() == WL_CONNECTED;
+    int rssi[networkSlots] = {INT16_MIN, INT16_MIN};
+    const int found = WiFi.scanNetworks(false, true);
+    for (int n = 0; n < found; ++n) {
+        for (int i = 0; i < networkSlots; ++i) {
+            if (saved[i] && WiFi.SSID(n) == ssid[i]) rssi[i] = std::max<int>(rssi[i], WiFi.RSSI(n));
+        }
+    }
+    WiFi.scanDelete();
+    int order[networkSlots] = {0, 1};
+    if (rssi[1] > rssi[0]) std::swap(order[0], order[1]);
+    for (int slot : order) {
+        if (!saved[slot] || stopRequested) continue;
+        show("Connecting to Wi-Fi", ssid[slot].c_str());
+        WiFi.begin(ssid[slot].c_str(), password[slot].c_str());
+        const uint32_t start = millis(), limit = rssi[slot] > INT16_MIN ? 15000 : 8000;
+        while (WiFi.status() != WL_CONNECTED && millis() - start < limit && !stopRequested) delay(100);
+        if (WiFi.status() == WL_CONNECTED) return Join::Joined;
+        WiFi.disconnect();
+        delay(200);
+    }
+    return Join::Failed;
+}
+
+void showJoinFailure(Join result) {
+    if (result == Join::NoneSaved) show("No Wi-Fi saved", "Run Wi-Fi setup", "from the menu first");
+    else show("Wi-Fi unavailable", "Saved networks not found", "Open Personal Hotspot", "and try again");
 }
 
 void radioOff() {
@@ -109,11 +168,18 @@ void sendPage(const char *message = nullptr) {
     page += F("<form method=post action=/save>");
     page += "<input type=hidden name=pin value='" + String(code) + "'>";
     if (mode == RemoteMode::Portal) {
-        String ssid, password;
-        storedNetwork(ssid, password);
-        page += F("<h2>Home Wi-Fi</h2><p class=note>Used only while you check for updates or open Web settings.</p>");
-        page += "<label>Network <input name=ssid autocapitalize=off autocorrect=off value=\"" + escape(ssid) + "\"></label>";
-        page += F("<label>Password <input name=pass type=password placeholder='unchanged if blank'></label>");
+        page += F("<h2>Wi-Fi</h2><p class=note>Used only while you check for updates or open Web settings. "
+                  "The dial tries whichever saved network it can see, for example home Wi-Fi or your phone's hotspot.</p>");
+        for (int i = 0; i < networkSlots; ++i) {
+            String ssid, password;
+            storedNetwork(i, ssid, password);
+            const String n(i);
+            page += "<h3>Network " + String(i + 1) + "</h3>";
+            page += "<label>Name <input name=ssid" + n + " autocapitalize=off autocorrect=off value=\"" + escape(ssid) + "\"></label>";
+            page += "<label>Password <input name=pass" + n + " type=password placeholder='"
+                + String(ssid.length() ? "unchanged if blank" : "") + "'></label>";
+            if (ssid.length()) page += "<label>Forget this network <input type=checkbox name=forget" + n + " value=1 style='width:auto'></label>";
+        }
     }
     page += F("<h2>Controls</h2>");
     for (int i = 0; i < SettingCount; ++i) {
@@ -150,13 +216,16 @@ void handleSave() {
         if (settings.get(i) != value) { settings.set(i, value); ++changed; }
     }
     String message = String(changed) + (changed == 1 ? " setting saved." : " settings saved.");
-    if (mode == RemoteMode::Portal && server->hasArg("ssid")) {
-        const String ssid = server->arg("ssid"), password = server->arg("pass");
+    for (int i = 0; mode == RemoteMode::Portal && i < networkSlots; ++i) {
+        const String n(i);
+        const String ssid = server->arg("ssid" + n), password = server->arg("pass" + n);
         String oldSsid, oldPassword;
-        storedNetwork(oldSsid, oldPassword);
-        if (ssid.length() && ssid.length() <= 32 && password.length() <= 63) {
-            if (password.length() || ssid != oldSsid) remoteSaveWifi(ssid.c_str(), password.c_str());
-            if (password.length() || ssid != oldSsid) message += " Wi-Fi saved.";
+        storedNetwork(i, oldSsid, oldPassword);
+        if (server->hasArg("forget" + n)) {
+            if (oldSsid.length() && storeNetwork(i, "", "")) message += " Network " + String(i + 1) + " forgotten.";
+        } else if (ssid.length() && (password.length() || ssid != oldSsid)) {
+            message += storeNetwork(i, ssid.c_str(), password.c_str()) ? " Network " + String(i + 1) + " saved."
+                                                                       : " Network " + String(i + 1) + " not saved.";
         }
     }
     sendPage(message.c_str());
@@ -202,10 +271,22 @@ void finish() {
 
 // Transport security is a convenience here. Authenticity comes from the signed manifest
 // and the image hash, so a certificate change on GitHub cannot strand the dial.
+void webJoinTask(void *) {
+    const Join joined = joinNetwork();
+    if (joined != Join::Joined || stopRequested) {
+        if (!stopRequested) showJoinFailure(joined);
+        radioOff();
+        mode = RemoteMode::Off;
+    }
+    worker = nullptr;
+    vTaskDelete(nullptr);
+}
+
 void updateTask(void *) {
     show("Connecting to Wi-Fi");
-    if (!joinNetwork(connectMs)) {
-        show("Wi-Fi unavailable", "Run Wi-Fi setup", "from the menu first");
+    const Join joined = joinNetwork();
+    if (joined != Join::Joined) {
+        showJoinFailure(joined);
         finish();
     }
     show("Checking GitHub", "for a new release");
@@ -322,17 +403,13 @@ void remoteLoop(uint32_t now) {
         esp_ota_mark_app_valid_cancel_rollback();
         probation = false;
     }
-    if (mode == RemoteMode::Web && !serving && WiFi.status() == WL_CONNECTED) {
+    if (mode == RemoteMode::Web && !serving && !worker && WiFi.status() == WL_CONNECTED) {
         startServer();
         char address[40];
         snprintf(address, sizeof(address), "http://%s", WiFi.localIP().toString().c_str());
         char pin[40];
         snprintf(pin, sizeof(pin), "Code %s", code);
         show("Open in Safari", address, pin, "Press to stop");
-    } else if (mode == RemoteMode::Web && !serving && now - startedAt > connectMs) {
-        show("Wi-Fi unavailable", "Run Wi-Fi setup", "from the menu first");
-        radioOff();
-        mode = RemoteMode::Off;
     }
     if (server) server->handleClient();
 }
@@ -358,16 +435,17 @@ void remoteStart(RemoteMode next) {
         show(name, password, "Open 192.168.4.1", "Press to stop");
         startServer();
     } else if (next == RemoteMode::Web) {
-        String ssid, password;
-        if (!storedNetwork(ssid, password)) {
-            show("No Wi-Fi saved", "Run Wi-Fi setup", "from the menu first");
+        if (!anyNetwork()) {
+            showJoinFailure(Join::NoneSaved);
             mode = RemoteMode::Off;
             return;
         }
-        show("Connecting to Wi-Fi", ssid.c_str());
-        WiFi.mode(WIFI_STA);
-        WiFi.setSleep(true);
-        WiFi.begin(ssid.c_str(), password.c_str());
+        show("Connecting to Wi-Fi");
+        if (xTaskCreatePinnedToCore(webJoinTask, "wifi", 8192, nullptr, 1, &worker, 1) != pdPASS) {
+            worker = nullptr;
+            mode = RemoteMode::Off;
+            show("Web settings unavailable", "Out of memory");
+        }
     } else if (next == RemoteMode::Update) {
         if (xTaskCreatePinnedToCore(updateTask, "ota", 16384, nullptr, 1, &worker, 1) != pdPASS) {
             worker = nullptr;
@@ -389,9 +467,18 @@ bool remoteAwaitingConfirm() { return askConfirm; }
 void remoteConfirm() { if (askConfirm) confirmed = true; }
 void remoteDecline() { if (askConfirm) declined = true; }
 
+// Updates the slot that already has this name, else fills an empty slot, else
+// replaces network 2 so network 1 stays put.
 bool remoteSaveWifi(const char *ssid, const char *password) {
-    if (!ssid || !*ssid || strlen(ssid) > 32 || !password || strlen(password) > 63) return false;
-    return wifiStore.putString("ssid", ssid) && (wifiStore.putString("pass", password) || !*password);
+    if (!validNetwork(ssid, password)) return false;
+    int target = -1, empty = -1;
+    for (int i = 0; i < networkSlots; ++i) {
+        String name, secret;
+        if (!storedNetwork(i, name, secret)) { if (empty < 0) empty = i; }
+        else if (name == ssid) target = i;
+    }
+    if (target < 0) target = empty >= 0 ? empty : 1;
+    return storeNetwork(target, ssid, password);
 }
 
 void remoteStatus(char out[4][40], int &percent) {
