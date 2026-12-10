@@ -1,0 +1,9 @@
+.DS_Store
+backups/
+*.zip
+*.bin
+*.FCStd
+dist/
+firmware/tests/pointer
+companion/tests/quota
+ota-signing-key.pem

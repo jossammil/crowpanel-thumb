@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "CrowPanel Thumb for YouTube Music",
+  "version": "0.2.0",
+  "description": "Share play/pause state with the local CrowPanel Thumb helper.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAu11TQrzTlGEm4nqfCiYLMekmfQJAS5AZsJo7pqNkYnEx+xJO/VUF8CJrv+y5/J9wQHc7SsPublYNpBWYfPDOxmDVPz2l23YF8LMY/xtb+4+e6BRPXWRzQGTijLLjP1tjVV0X7xBmEJpXCDTbc4Wnaone8/DxndJZhmFUwbhbdj31olt8YAhWSLqu5LaEobS0rBIz2jTgqR29eE28ObGNCa8mPVyCgbeahUxVbxvb6tNeRR5lmKIDXpAxQDa1MaqvVPvpnCbD7ayLr2tsX48shlxw45Uzr0XW3eTLcrhtFoZ5QBVfT2tUILSuA/I7gVAhOiNVN4oXK5aTNGcQ+vVNJwIDAQAB",
+  "permissions": [
+    "nativeMessaging"
+  ],
+  "background": {
+    "service_worker": "service.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://music.youtube.com/*"
+      ],
+      "js": [
+        "playback.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+import Foundation
+
+let stamp = 1_800_000_000
+let claude = parseClaude(object(Data(#"{"rate_limits":{"five_hour":{"used_percentage":81,"resets_at":1800000100},"seven_day":{"used_percentage":null}},"prompt":"private"}"#.utf8))!, now: stamp)
+precondition(claude[0].percent == 19 && claude[0].alertKey(now: stamp) == "Claude/five_hour/1800000100")
+precondition(claude[0].remaining(now: stamp + 100) == nil && claude[1].percent == nil)
+precondition(parseClaude([:], now: stamp).isEmpty)
+let antigravity = parseAntigravity(object(Data(#"{"quota":{"gemini":{"remaining_fraction":0.75,"reset_in_seconds":500},"credits":{"remaining_amount":17},"disabled":{"disabled":true,"remaining_fraction":0.9}},"email":"private"}"#.utf8))!, now: stamp)
+precondition(antigravity[0].amount == 17 && antigravity[0].percent == nil)
+precondition(antigravity[1].percent == nil)
+precondition(antigravity[2].percent == 75 && antigravity[2].resetsAt == stamp + 500)
+let codex = parseCodex(object(Data(#"{"rateLimits":{"limitId":"codex","primary":{"usedPercent":98}},"rateLimitsByLimitId":{"codex":{"primary":{"usedPercent":15,"windowDurationMins":300,"resetsAt":1800000500},"secondary":{"usedPercent":83,"windowDurationMins":10080,"resetsAt":1800000900}}}}"#.utf8))!, now: stamp)
+precondition(codex.count == 2 && codex[0].label == "5h" && codex[0].percent == 85)
+precondition(codex[1].label == "7d" && codex[1].alertKey(now: stamp) != nil && codex[1].alertKey(now: stamp + 910) == nil)
+var decoder = Lines()
+let config = wire(["CFG", "north", "270"])
+precondition(decoder.read(config.prefix(5)).isEmpty)
+precondition(decoder.read(config.dropFirst(5)) == [["CFG", "north", "270"]])
+precondition(decoder.read(Data(("THUMB2\t" + String(repeating:"X", count:210) + "\nTHUMB2\tREADY\n").utf8)) == [["READY"]])
+let stateDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+defer { try? FileManager.default.removeItem(at: stateDir) }
+let store = LocalStore(directory: stateDir)
+try store.write(claude, name: "claude.json")
+precondition(store.read([Quota].self, name: "claude.json") == claude)
+let content = try String(contentsOf: stateDir.appendingPathComponent("claude.json"), encoding: .utf8)
+precondition(!content.contains("private") && !content.contains("prompt"))
+print("Quota windows, normalization, stale readings, privacy, and serial/BLE framing passed.")
